@@ -70,10 +70,12 @@ transpose. `renderer3d.hpp` owns its shader programs, vertex buffers and depth
 framebuffer and destroys them while the OpenGL context is still current.
 
 The renderer draws a directional light-space depth pass, then a perspective lit
-scene with depth testing. Vertex normals drive ambient/diffuse/specular lighting.
-A 4096-square directional shadow map uses a 3x3 depth comparison filter and slope
-bias; unavailable shadow buffers fall back to directional lighting. Four-sample
-MSAA is requested. The dashboard is drawn last in the full-window viewport with
+scene with depth testing. Vertex normals drive a hemispheric sky/ground ambient,
+diffuse and specular lighting. A 4096-square directional shadow map uses a 3x3
+depth comparison filter and slope bias; unavailable shadow buffers fall back to
+directional lighting. Lit surfaces and the sky share height-dependent aerial
+haze and an ACES filmic tone curve (see [realistic lighting](realistic-lighting.md)).
+Four-sample MSAA is requested and its sample count logged at start-up. The dashboard is drawn last in the full-window viewport with
 depth testing disabled, keeping its clocks and controls legible. Screenshot
 modes use a hidden GLFW context and suppress macOS menu creation so evidence
 capture does not take over the active preview.

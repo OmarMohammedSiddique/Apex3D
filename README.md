@@ -77,7 +77,8 @@ inspector while local tyre rotation follows reconstructed travel and the nominal
 The scene has a volume-modelled F1-style car with a cockpit, halo, suspension,
 front/rear wings and rotating tyres. It includes a raised track and kerbs,
 3D pit garages, a pit wall, starting gantry, grandstands, parkland trees,
-directional lighting and filtered sun shadows. A small procedural pit crew
+directional lighting, filtered sun shadows, altitude-aware aerial haze, a
+sky/ground fill light and filmic tone mapping (see [realistic lighting](docs/realistic-lighting.md)). A small procedural pit crew
 appears during the documented tyre-change interval.
 
 Choose an overview, chase, cockpit or TV perspective. The TV view cuts between

@@ -18,6 +18,7 @@
 - [Podium cars, telemetry and grandstands](podium-telemetry-grandstands.md)
 - [Tyre inspector](tyre-inspector.md)
 - [Race safety and atmosphere](race-safety-and-atmosphere.md)
+- [Realistic lighting: haze, fill light, tone mapping](realistic-lighting.md)
 - [Monza world details](monza-world-details.md)
 
 ## Algorithms
