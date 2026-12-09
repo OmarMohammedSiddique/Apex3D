@@ -1,6 +1,7 @@
 #pragma once
 #include <glad/gl.h>
 #include "scene3d.hpp"
+#include "atmosphere_shader.hpp"
 #include "sky_shader.hpp"
 #include <cstddef>
 #include <iostream>
@@ -17,6 +18,7 @@ out vec3 worldPosition;
 out vec3 worldNormal;
 out vec3 color;
 out vec4 lightPosition;
+out float lift;
 // Terrain height under a world point: the same clamped bilinear lookup as
 // Terrain::height in terrain.hpp, so CPU cameras and GPU geometry agree.
 uniform sampler2D terrainMap;
@@ -37,16 +39,20 @@ void main(){
     vec2 slope=vec2(terrainHeight(position.xz+vec2(e,0.0))-terrainHeight(position.xz-vec2(e,0.0)),
                     terrainHeight(position.xz+vec2(0.0,e))-terrainHeight(position.xz-vec2(0.0,e)))/(2.0*e);
     worldPosition=p;worldNormal=vec3(normal.x-normal.y*slope.x,normal.y,normal.z-normal.y*slope.y);color=vertexColor;
+    // Mesh heights are relative to the terrain, so this is height above the ground.
+    lift=position.y;
     lightPosition=lightMatrix*vec4(p,1.0);
     gl_Position=viewProjection*vec4(p,1.0);
 })";
+// Fragment bodies omit #version: program() adds it and atmosphereGlsl.
 inline constexpr char litFragment[] = R"(
-#version 330 core
 in vec3 worldPosition;
 in vec3 worldNormal;
 in vec3 color;
 in vec4 lightPosition;
+in float lift;
 uniform vec3 eyePosition;
+uniform float groundLevel; // terrain height under the camera
 uniform sampler2D shadowMap;
 uniform bool shadowsEnabled;
 uniform vec3 sunDirection;
@@ -66,16 +72,20 @@ float shade(vec3 n,vec3 sun){
 void main(){
     vec3 n=normalize(worldNormal),sun=sunDirection;
     float diffuse=max(dot(n,sun),0.0),shadow=shade(n,sun);
-    vec3 view=normalize(eyePosition-worldPosition);
+    vec3 toEye=eyePosition-worldPosition;float distance=length(toEye);
+    vec3 view=toEye/max(distance,0.0001);
     float spec=pow(max(dot(n,normalize(sun+view)),0.0),48.0)*0.16;
     vec3 linearColor=pow(color,vec3(2.2));
+    // Walls see less open sky close to the ground (barrier feet, tyre sides,
+    // trunks), so their ambient fades over the first 1.2 m. Up- and
+    // down-facing surfaces keep their full hemisphere term.
+    float occlusion=mix(1.0,mix(0.55,1.0,smoothstep(0.0,1.2,lift)),1.0-abs(n.y));
     // Direct sun (diffuse and highlight) carries the late-race tint; ambient sky light doesn't.
-    vec3 lit=linearColor*(0.38+(1.0-shadow*0.82)*diffuse*0.85*sunTint)+sunTint*(spec*(1.0-shadow)*0.32);
+    vec3 lit=linearColor*(hemisphereAmbient(n)*occlusion+(1.0-shadow*0.82)*diffuse*0.85*sunTint)+sunTint*(spec*(1.0-shadow)*0.32);
     // Red gantry lamps remain legible in shadow without an engine/bloom effect.
     if(color.r>0.98&&color.g<0.04)lit=max(lit,linearColor*0.8);
-    vec3 surface=pow(max(lit,vec3(0.0)),vec3(1.0/2.2));
-    float haze=1.0-exp(-max(length(worldPosition-eyePosition)-6000.0,0.0)/16000.0);
-    fragmentColor=vec4(mix(surface,vec3(.83,.88,.90),haze),1.0);
+    vec3 hazed=mix(lit,hazeColour(-view,sun,sunTint),hazeAmount(distance,eyePosition.y-groundLevel,worldPosition.y-groundLevel));
+    fragmentColor=vec4(toneMap(hazed),1.0);
 })";
 inline constexpr char depthVertex[] = R"(
 #version 330 core
@@ -99,9 +109,15 @@ inline constexpr char depthFragment[] = R"(
 #version 330 core
 void main(){}
 )";
-inline GLuint program(const char* vs,const char* fs) {
-    const auto shader=[](GLenum kind,const char* source){
-        GLuint id=glCreateShader(kind);glShaderSource(id,1,&source,nullptr);glCompileShader(id);
+// With `atmosphere`, the fragment source is a body without #version and is
+// compiled as #version + atmosphereGlsl + body.
+inline GLuint program(const char* vs,const char* fs,bool atmosphere=false) {
+    const auto shader=[atmosphere](GLenum kind,const char* source){
+        GLuint id=glCreateShader(kind);
+        if(atmosphere&&kind==GL_FRAGMENT_SHADER){
+            const char* parts[]{"#version 330 core\n",atmosphereGlsl,source};glShaderSource(id,3,parts,nullptr);
+        } else glShaderSource(id,1,&source,nullptr);
+        glCompileShader(id);
         GLint okay=GL_FALSE;glGetShaderiv(id,GL_COMPILE_STATUS,&okay);
         if(okay!=GL_TRUE){char log[2048]{};glGetShaderInfoLog(id,sizeof(log),nullptr,log);std::cerr<<"3D shader: "<<log<<'\n';glDeleteShader(id);return GLuint{0};}
         return id;
@@ -132,8 +148,8 @@ struct Buffer {
 class Renderer {
 public:
     bool initialize() {
-        lit_=program(litVertex,litFragment);depth_=program(depthVertex,depthFragment);
-        sky_=program(skyVertex,skyFragment);glGenVertexArrays(1,&skyVao_);
+        lit_=program(litVertex,litFragment,true);depth_=program(depthVertex,depthFragment);
+        sky_=program(skyVertex,skyFragment,true);glGenVertexArrays(1,&skyVao_);
         if(!lit_||!depth_||!sky_)return false;
         // Terrain heights as a single-channel float texture, read with texelFetch.
         const auto& ground=terrain();
@@ -199,6 +215,7 @@ public:
         glUseProgram(lit_);glUniformMatrix4fv(glGetUniformLocation(lit_,"viewProjection"),1,GL_FALSE,camera.viewProjection.values.data());
         glUniformMatrix4fv(glGetUniformLocation(lit_,"lightMatrix"),1,GL_FALSE,lightMatrix_.values.data());
         glUniform3f(glGetUniformLocation(lit_,"eyePosition"),static_cast<float>(camera.eye.x),static_cast<float>(camera.eye.y),static_cast<float>(camera.eye.z));
+        glUniform1f(glGetUniformLocation(lit_,"groundLevel"),float(ground.height(camera.eye.x,camera.eye.z)));
         glUniform1i(glGetUniformLocation(lit_,"shadowsEnabled"),shadows_?1:0);
         glUniform3f(glGetUniformLocation(lit_,"sunDirection"),float(sun.x),float(sun.y),float(sun.z));
         glUniform3f(glGetUniformLocation(lit_,"sunTint"),float(tint.x),float(tint.y),float(tint.z));

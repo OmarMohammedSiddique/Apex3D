@@ -83,7 +83,9 @@ formula). Rayleigh scattering removes blue faster than red (clear-sky optical
 depths 0.044, 0.097 and 0.22 at 680, 550 and 450 nm). `sunlightTint` scales the
 sun's diffuse light, highlights and glow by that change, normalised to the race
 start. By the flag direct light is about 1% less red, 3% less green and 7% less
-blue. Ambient sky light, aerosols and clouds are not modelled.
+blue. Ambient light is a fixed sky/ground hemisphere and the haze uses fixed
+constants (see [realistic lighting](realistic-lighting.md)); aerosols and cloud
+shading are not modelled.
 
 ![Shadows from the race-start sun](evidence/apex3d-sun-shadows.png)
 

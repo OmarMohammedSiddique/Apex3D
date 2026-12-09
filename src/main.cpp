@@ -464,6 +464,11 @@ int main(int argc, char** argv)
     }
     std::cout << "OpenGL renderer: " << glGetString(GL_RENDERER) << '\n';
     std::cout << "OpenGL version: " << glGetString(GL_VERSION) << '\n';
+    // GLFW_SAMPLES asks for a multisampled framebuffer; log what the driver gave.
+    glEnable(GL_MULTISAMPLE);
+    GLint samples = 0;
+    glGetIntegerv(GL_SAMPLES, &samples);
+    std::cout << "Anti-aliasing: " << (samples > 1 ? std::to_string(samples) + "x MSAA" : std::string("off")) << '\n';
     const GLuint shaderProgram = createShaderProgram();
     if (shaderProgram == 0) {
         glfwDestroyWindow(window);
