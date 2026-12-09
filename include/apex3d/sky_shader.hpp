@@ -5,8 +5,8 @@ inline constexpr char skyVertex[]=R"(
 out vec2 uv;
 void main(){vec2 p=vec2((gl_VertexID<<1)&2,gl_VertexID&2);uv=p*2.0-1.0;gl_Position=vec4(uv,1,1);}
 )";
+// Body only: program(...,true) adds #version and atmosphereGlsl.
 inline constexpr char skyFragment[]=R"(
-#version 330 core
 in vec2 uv;
 uniform vec3 forwardDirection,rightDirection,upDirection;
 uniform float aspectRatio,tanHalfFov;
@@ -28,14 +28,15 @@ void main(){
   float detail=cloud(p+vec2(.15));sky=mix(sky,mix(vec3(.76,.80,.84),vec3(1,.99,.96),detail),c*.90);
  }
  sky=mix(sky,vec3(.84,.87,.86),(1.0-smoothstep(-.12,.04,ray.y))*.6);
+ vec3 colour=pow(sky,vec3(2.2));
  if(ray.y<0.0){
   float distanceToGround=max(eyePosition.y,0.0)/max(-ray.y,.0000001);
-  // Same shading as the lit ground mesh (upward normal, no shadow), so the far ground matches it.
-  vec3 grass=pow(pow(vec3(.24,.36,.23),vec3(2.2))*(.38+.85*max(sun.y,0.0)*sunTint),vec3(1.0/2.2));
-  float haze=1.0-exp(-max(distanceToGround-6000.0,0.0)/16000.0);
-  sky=mix(grass,vec3(.83,.88,.90),haze);
+  // Same shading and haze as the lit ground mesh (upward normal, no shadow),
+  // so the far ground meets the terrain mesh without a seam.
+  vec3 grass=pow(vec3(.24,.36,.23),vec3(2.2))*(hemisphereAmbient(vec3(0,1,0))+.85*max(sun.y,0.0)*sunTint);
+  colour=mix(grass,hazeColour(ray,sun,sunTint),hazeAmount(distanceToGround,eyePosition.y,0.0));
  }
- fragmentColor=vec4(sky,1);
+ fragmentColor=vec4(toneMap(colour),1);
 }
 )";
 } // namespace apex3d::three
