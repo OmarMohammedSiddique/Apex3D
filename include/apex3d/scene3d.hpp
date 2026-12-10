@@ -1,4 +1,5 @@
 #pragma once
+#include <array>
 #include "math3d.hpp"
 #include "cp3_race.hpp"
 #include "generated/monza_stands_2025.hpp"
@@ -10,8 +11,14 @@
 
 namespace apex3d::three {
 using cp3::Color;
+// What the lit shader should add procedural detail to (surfaceDetail in
+// atmosphere_shader.hpp). Everything else keeps its plain vertex colour.
+enum class Surface { Plain=0, Asphalt=1, Grass=2 };
 struct Vertex {
     float x,y,z,nx,ny,nz,r,g,b;
+    // Surface as a float for the vertex attribute, and for asphalt the signed
+    // offset in metres from the lane the cars drive in (+ right of travel).
+    float surface{0},across{0};
 };
 using Mesh=std::vector<Vertex>;
 inline V3 world(Vec2 p,double height=0) { return {p.x*physical::metresPerSceneUnit(),height,-p.y*physical::metresPerSceneUnit()}; }
@@ -92,6 +99,23 @@ inline void roadStrip(Mesh& mesh,const cp3::Pose& a,const cp3::Pose& b,
         return world(p.position,h)+rotateY({0,0,offset},p.headingRadians);
     };
     quad(mesh,edge(a,leftA,height),edge(a,rightA,height),edge(b,rightB,height),edge(b,leftB,height),color);
+}
+// The same strip as asphalt: every vertex records its offset from the lane the
+// cars drive in (`lane`, + right of travel), so the shader can lay rubber there.
+inline void asphaltStrip(Mesh& mesh,const cp3::Pose& a,const cp3::Pose& b,
+                         double leftA,double rightA,double leftB,double rightB,double height,Color color,double lane=0) {
+    const auto corner=[&](const cp3::Pose& p,double offset){return world(p.position,height)+rotateY({0,0,offset},p.headingRadians);};
+    const V3 p[]{corner(a,leftA),corner(a,rightA),corner(b,rightB),corner(b,leftB)};
+    const double offsets[]{leftA,rightA,rightB,leftB};
+    for(const auto& t:{std::array{0,1,2},std::array{0,2,3}}) {
+        const auto normal=cross(p[t[1]]-p[t[0]],p[t[2]]-p[t[0]]);
+        if(length(normal)<1e-12)continue;
+        for(int i:t){vertex(mesh,p[i],unit(normal),color);
+            mesh.back().surface=float(Surface::Asphalt);mesh.back().across=float(offsets[i]-lane);}
+    }
+}
+inline void markSurface(Mesh& mesh,std::size_t begin,Surface surface) {
+    for(auto i=begin;i<mesh.size();++i)mesh[i].surface=float(surface);
 }
 } // namespace apex3d::three
 #include "world_detail.hpp"
@@ -305,6 +329,7 @@ inline Mesh makeWorld(const std::vector<cp3::PathSample>& path,const cp3::RaceMo
     // elevation exactly; outside, four large quads sit at the map's edge height.
     constexpr Color grass{0.24F,0.36F,0.23F};
     const auto& ground=terrain();
+    const auto grassBegin=mesh.size();
     for(int row=0;row+1<ground.rows;++row)for(int column=0;column+1<ground.columns;++column){
         const double x0=ground.minX+column*ground.cell,x1=x0+ground.cell,z0=ground.minZ+row*ground.cell,z1=z0+ground.cell;
         quad(mesh,{x0,0,z0},{x0,0,z1},{x1,0,z1},{x1,0,z0},grass);
@@ -315,6 +340,7 @@ inline Mesh makeWorld(const std::vector<cp3::PathSample>& path,const cp3::RaceMo
     quad(mesh,{gx1,0,-far},{gx1,0,far},{far,0,far},{far,0,-far},grass);
     quad(mesh,{gx0,0,-far},{gx0,0,gz0},{gx1,0,gz0},{gx1,0,-far},grass);
     quad(mesh,{gx0,0,gz1},{gx0,0,far},{gx1,0,far},{gx1,0,gz1},grass);
+    markSurface(mesh,grassBegin,Surface::Grass);
     constexpr Color asphalt{0.17F,0.195F,0.225F},white{0.88F,0.91F,0.91F};
     const auto kerbs=kerbLayout(path);
     for(std::size_t i=0;i+1<path.size();++i) {
@@ -322,7 +348,7 @@ inline Mesh makeWorld(const std::vector<cp3::PathSample>& path,const cp3::RaceMo
         const auto a=cp3::poseAtProgress(path,pa0),b=cp3::poseAtProgress(path,pb0);
         // Measured edges (track_edges.hpp): the road is not symmetric about the line.
         const auto ea=cp3::trackEdges(pa0),eb=cp3::trackEdges(pb0);
-        roadStrip(mesh,a,b,-ea.left,ea.right,-eb.left,eb.right,physical::roadHeight,asphalt);
+        asphaltStrip(mesh,a,b,-ea.left,ea.right,-eb.left,eb.right,physical::roadHeight,asphalt,-physical::fieldLane);
         // roadStrip offsets are + to the right of travel; cp3::offset is + to the left.
         for(double side:{-1.0,1.0}) {
             const double ha=side<0?ea.left:ea.right,hb=side<0?eb.left:eb.right;
@@ -355,7 +381,7 @@ inline Mesh makeWorld(const std::vector<cp3::PathSample>& path,const cp3::RaceMo
             const double a=cp3::pitLaneStartProgress+(cp3::pitLaneEndProgress-cp3::pitLaneStartProgress)*i/256;
             const double b=cp3::pitLaneStartProgress+(cp3::pitLaneEndProgress-cp3::pitLaneStartProgress)*(i+1)/256;
             const auto pa=race->pitPose(a,false),pb=race->pitPose(b,false);
-            roadStrip(mesh,pa,pb,-physical::pitWidth/2,physical::pitWidth/2,physical::roadHeight,asphalt);
+            asphaltStrip(mesh,pa,pb,-physical::pitWidth/2,physical::pitWidth/2,-physical::pitWidth/2,physical::pitWidth/2,physical::roadHeight,asphalt);
             for(double side:{-1.0,1.0})roadStrip(mesh,pa,pb,side*1.90,side*2.0,physical::roadHeight+0.01,white);
         }
         garage(mesh,*race);grandstands(mesh,path);drsZones(mesh,path);parcFermeScene(mesh,path);
