@@ -5,6 +5,10 @@
 // program() in renderer3d.hpp inserts this after the #version line.
 namespace apex3d::three {
 inline constexpr char atmosphereGlsl[] = R"(
+// Value noise in [0,1] with mean 0.5: a hashed value at each lattice point,
+// blended with a smoothstep. Used for clouds and for surface detail.
+float hash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
+float noise(vec2 p){vec2 i=floor(p),f=fract(p);f=f*f*(3.0-2.0*f);return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+vec2(1,1)),f.x),f.y);}
 // Horizon haze colour in linear light (display value .83,.88,.90).
 const vec3 horizonLinear=vec3(0.663,0.755,0.793);
 // Aerial perspective: light is scattered out of, and haze in to, each view ray

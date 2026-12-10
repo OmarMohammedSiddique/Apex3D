@@ -57,7 +57,7 @@ private:
     std::vector<PathSample> path_;const RaceMotion& geometry_;OpponentSpec spec_;
     std::vector<Key> keys_;double boxStart_{},boxEnd_{};RecordedDistance profile_;
     void offset(Pose& pose,double fade)const {
-        const double lane=physical::sceneUnits(spec_.number==4?-2.25:2.25)*fade;
+        const double lane=physical::sceneUnits(spec_.number==4?-physical::fieldLane:physical::fieldLane)*fade;
         pose.position.x-=std::sin(pose.headingRadians)*lane;pose.position.y+=std::cos(pose.headingRadians)*lane;
     }
 };

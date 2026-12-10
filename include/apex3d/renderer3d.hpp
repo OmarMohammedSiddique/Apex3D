@@ -12,6 +12,7 @@ inline constexpr char litVertex[] = R"(
 layout(location=0) in vec3 position;
 layout(location=1) in vec3 normal;
 layout(location=2) in vec3 vertexColor;
+layout(location=3) in vec2 surfaceData; // Surface id, offset from the cars' lane
 uniform mat4 viewProjection;
 uniform mat4 lightMatrix;
 out vec3 worldPosition;
@@ -19,6 +20,8 @@ out vec3 worldNormal;
 out vec3 color;
 out vec4 lightPosition;
 out float lift;
+flat out float surface;
+out float across;
 // Terrain height under a world point: the same clamped bilinear lookup as
 // Terrain::height in terrain.hpp, so CPU cameras and GPU geometry agree.
 uniform sampler2D terrainMap;
@@ -41,6 +44,7 @@ void main(){
     worldPosition=p;worldNormal=vec3(normal.x-normal.y*slope.x,normal.y,normal.z-normal.y*slope.y);color=vertexColor;
     // Mesh heights are relative to the terrain, so this is height above the ground.
     lift=position.y;
+    surface=surfaceData.x;across=surfaceData.y;
     lightPosition=lightMatrix*vec4(p,1.0);
     gl_Position=viewProjection*vec4(p,1.0);
 })";
@@ -51,6 +55,8 @@ in vec3 worldNormal;
 in vec3 color;
 in vec4 lightPosition;
 in float lift;
+flat in float surface;
+in float across;
 uniform vec3 eyePosition;
 uniform float groundLevel; // terrain height under the camera
 uniform sampler2D shadowMap;
@@ -69,13 +75,54 @@ float shade(vec3 n,vec3 sun){
         blocked += p.z-bias>texture(shadowMap,p.xy+vec2(x,y)*texel).r?1.0:0.0;
     return blocked/9.0;
 }
+// Detail on a feature of `size` metres fades out once one pixel covers about
+// half of it, so it never shimmers. `footprint` is metres per pixel.
+float keep(float size,float footprint){return 1.0-smoothstep(size*0.2,size*0.6,footprint);}
+float fbm(vec2 p){return noise(p)*0.5+noise(p*2.03+7.1)*0.3+noise(p*4.01+3.7)*0.2;}
+// Procedural asphalt and grass, in linear light. Every term averages to the
+// plain colour, so far away (where the detail fades) the surfaces match the
+// sky pass's analytic ground and the earlier look.
+vec3 surfaceAlbedo(vec3 base,vec2 p,vec3 view,float distance){
+    float footprint=max(length(fwidth(p)),0.0001);
+    if(surface>0.5&&surface<1.5){
+        // Aggregate grain (~10 cm) and patches of wear and repair (~3 m).
+        float grain=(noise(p*10.0)-0.5)*0.24*keep(0.1,footprint);
+        float wear=(fbm(p*0.33)-0.5)*0.22*keep(3.0,footprint);
+        // Rubber laid down by the cars: two tyre tracks 0.8 m either side of
+        // the lane the cars drive in, on a broader darkened band, patchier
+        // along the lap.
+        float a=abs(across);
+        float rubber=exp(-pow((a-0.8)/0.35,2.0))*0.55+exp(-pow(across/1.7,2.0))*0.45;
+        rubber*=0.75+0.5*noise(p*0.12);
+        // Weathered asphalt is a mid grey (albedo about 0.1), lighter than the
+        // fresh blue-black vertex colour, which leaves room for the rubber.
+        vec3 weathered=vec3(0.072,0.071,0.075)*(1.0+grain+wear);
+        return mix(weathered,vec3(0.012,0.012,0.013),clamp(rubber*0.65*keep(0.6,footprint),0.0,1.0));
+    }
+    if(surface>1.5){
+        // Lush and drier patches (~50 m), shifting hue rather than brightness.
+        float far=1.0-smoothstep(1500.0,4000.0,distance);
+        float dry=(fbm(p*0.02)-0.5)*2.0*far;
+        vec3 tint=mix(vec3(1.0),dry>0.0?vec3(1.30,1.06,0.70):vec3(0.86,1.04,0.92),abs(dry));
+        // Clumps (~4 m) and blades (~30 cm).
+        float clumps=(fbm(p*0.25)-0.5)*0.20*keep(4.0,footprint);
+        float blades=(noise(p*3.3)-0.5)*0.16*keep(0.3,footprint);
+        // Mowing stripes 6 m wide: blades laid one way look lighter from one
+        // side and darker from the other, so the sign follows the view.
+        float stripe=smoothstep(-0.25,0.25,sin(p.y*3.14159/6.0));
+        float facing=dot(normalize(view.xz+vec2(0.0001)),vec2(0.0,1.0));
+        float mowing=(stripe-0.5)*0.10*facing*keep(6.0,footprint)*(1.0-smoothstep(300.0,700.0,distance));
+        return base*tint*(1.0+clumps+blades+mowing);
+    }
+    return base;
+}
 void main(){
     vec3 n=normalize(worldNormal),sun=sunDirection;
     float diffuse=max(dot(n,sun),0.0),shadow=shade(n,sun);
     vec3 toEye=eyePosition-worldPosition;float distance=length(toEye);
     vec3 view=toEye/max(distance,0.0001);
     float spec=pow(max(dot(n,normalize(sun+view)),0.0),48.0)*0.16;
-    vec3 linearColor=pow(color,vec3(2.2));
+    vec3 linearColor=surfaceAlbedo(pow(color,vec3(2.2)),worldPosition.xz,view,distance);
     // Walls see less open sky close to the ground (barrier feet, tyre sides,
     // trunks), so their ambient fades over the first 1.2 m. Up- and
     // down-facing surfaces keep their full hemisphere term.
@@ -136,6 +183,7 @@ struct Buffer {
         glVertexAttribPointer(0,3,GL_FLOAT,GL_FALSE,sizeof(Vertex),nullptr);glEnableVertexAttribArray(0);
         glVertexAttribPointer(1,3,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,nx)));glEnableVertexAttribArray(1);
         glVertexAttribPointer(2,3,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,r)));glEnableVertexAttribArray(2);
+        glVertexAttribPointer(3,2,GL_FLOAT,GL_FALSE,sizeof(Vertex),reinterpret_cast<void*>(offsetof(Vertex,surface)));glEnableVertexAttribArray(3);
         glBindVertexArray(0);
     }
     void update(const Mesh& mesh,GLenum usage=GL_DYNAMIC_DRAW) {
