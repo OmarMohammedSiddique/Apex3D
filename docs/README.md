@@ -19,6 +19,7 @@
 - [Tyre inspector](tyre-inspector.md)
 - [Race safety and atmosphere](race-safety-and-atmosphere.md)
 - [Realistic lighting: haze, fill light, tone mapping](realistic-lighting.md)
+- [Surface detail: asphalt and grass](surface-detail.md)
 - [Monza world details](monza-world-details.md)
 
 ## Algorithms
