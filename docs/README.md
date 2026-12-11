@@ -20,6 +20,7 @@
 - [Race safety and atmosphere](race-safety-and-atmosphere.md)
 - [Realistic lighting: haze, fill light, tone mapping](realistic-lighting.md)
 - [Surface detail: asphalt and grass](surface-detail.md)
+- [Edge line clearance: cars inside the white lines](edge-line-clearance.md)
 - [Monza world details](monza-world-details.md)
 
 ## Algorithms
