@@ -50,7 +50,9 @@ not overlap (car 4 to the right, every other car to the left; see
 [`race_field.hpp`](../include/apex3d/race_field.hpp)). The rubber follows the
 left lane, where most of the field runs, so it sits under the cars on screen.
 That offset is now one constant, `physical::fieldLane`, shared by the car
-placement and the road. In the pit lane, where cars run on its centre line,
+placement and the road. Where the road narrows, the lane is pulled in so the
+car stays inside the edge lines (see [edge-line-clearance.md](edge-line-clearance.md)),
+and the band follows it there too. In the pit lane, where cars run on its centre line,
 the band is centred on the lane.
 
 ## Grass
@@ -77,8 +79,6 @@ patchy grass are now close. Still short of a photograph:
 
 - Rubber does not vary with braking zones or corner apexes; it follows the
   replay's lane, which is a depiction rather than a measured racing line.
-- On some straights that lane puts the car's left wheels on the white edge
-  line; this comes from the existing 2.25 m spacing, not from this change.
 - Asphalt has no specular sheen or wetness, and the white lines and kerbs are
   still flat colours.
 - Grass has no blades or height near the camera, and Monza's park trees are

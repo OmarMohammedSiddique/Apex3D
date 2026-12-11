@@ -80,7 +80,7 @@ public:
             if(t>=entry_.retireEntry||onPitLane(p)){inPit=true;shift=entry_.totalLaps-37;box=37+entry_.retireBox/circuitMetres;}
         }
         auto pose=inPit?geometry_.pitPose(p-shift,!entry_.pitStart||t>=pitStartExit_,box):poseAtProgress(path_,p);
-        if(!inPit){const double lane=physical::sceneUnits(entry_.grid%2?2.25:-2.25)*std::clamp(fade,0.0,1.0);
+        if(!inPit){const double lane=physical::sceneUnits(clampLane(p,fieldLaneFor(entry_)))*std::clamp(fade,0.0,1.0);
             pose.position.x-=std::sin(pose.headingRadians)*lane;pose.position.y+=std::cos(pose.headingRadians)*lane;}
         const bool retired=entry_.dnf&&seconds>=entry_.retire;
         return {pose,p,retired?0:velocity,inPit,service,std::max(0.0,(p-start_)*circuitMetres),!retired,retired,false};

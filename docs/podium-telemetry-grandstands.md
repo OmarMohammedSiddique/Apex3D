@@ -31,6 +31,7 @@ archived speed integral, normalized to the simplified route between exact
 sector crossings. This preserves acceleration and braking shape and every
 recorded sector/lap crossing, but it is **not an exact racing line or GPS replay**.
 The modeled ±2.25 m lateral lanes prevent visual overlap; they are not measured.
+Where the measured road is narrower, the lane is pulled in so every car stays inside the edge lines.
 Pit entry/exit follow archived lane timings, with stationary intervals bracketed
 from each car's zero-speed samples. Service-box positions are estimated from
 integrated speed after crossing the timing line: roughly 75 m for Red Bull and

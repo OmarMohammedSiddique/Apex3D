@@ -18,6 +18,31 @@ inline bool carsOverlap(const Pose& a,const Pose& b,double margin=.08){
     }
     return true;
 }
+// A car's position relative to the line at its progress: lateral (+ left) and along, in metres.
+struct LineOffset { double lane,along; };
+inline LineOffset lineOffset(const Pose& pose,const Pose& centre){
+    const double unit=physical::sceneUnits(1),fx=std::cos(centre.headingRadians),fy=std::sin(centre.headingRadians);
+    const double dx=(pose.position.x-centre.position.x)/unit,dy=(pose.position.y-centre.position.y)/unit;
+    return {-fy*dx+fx*dy,fx*dx+fy*dy};
+}
+// Where a car is on the line: the progress level with it and its lateral offset (+ left), in metres.
+struct LinePlace { double progress,lane; };
+inline LinePlace linePlace(const std::vector<PathSample>& path,const Pose& pose,double progress){
+    const double q=progress+lineOffset(pose,poseAtProgress(path,progress)).along/circuitMetres;
+    return {q,lineOffset(pose,poseAtProgress(path,q)).lane};
+}
+// The pose at a place on the line, turned by the same yaw as the reference pose has against its line.
+inline Pose atLinePlace(const std::vector<PathSample>& path,LinePlace place,const Pose& reference,double referenceProgress){
+    const auto c=poseAtProgress(path,place.progress);const double unit=physical::sceneUnits(1);
+    Pose p=reference;p.headingRadians+=c.headingRadians-poseAtProgress(path,referenceProgress).headingRadians;
+    p.position.x=c.position.x-std::sin(c.headingRadians)*place.lane*unit;p.position.y=c.position.y+std::cos(c.headingRadians)*place.lane*unit;
+    return p;
+}
+// Move a car sideways, if needed, so it stays inside the edge lines (track_edges.hpp).
+inline void keepInside(RaceSample& sample,const std::vector<PathSample>& path){
+    const auto place=linePlace(path,sample.pose,sample.progress);const double lane=clampLane(place.progress,place.lane);
+    if(lane!=place.lane)sample.pose=atLinePlace(path,{place.progress,lane},sample.pose,place.progress);
+}
 inline void separateCars(std::vector<RaceSample>& samples,const std::vector<PathSample>* path=nullptr){
     std::array<int,20> order{};std::iota(order.begin(),order.end(),0);
     std::stable_sort(order.begin(),order.end(),[&](int a,int b){
@@ -29,17 +54,25 @@ inline void separateCars(std::vector<RaceSample>& samples,const std::vector<Path
     for(int i:order)if(samples[i].visible){const auto origin=samples[i].pose;
         const auto clear=[&](const Pose& p){for(int j:placed)if(carsOverlap(p,samples[j].pose,.16))return false;return true;};
         if(!clear(origin)){
-            const double fx=std::cos(origin.headingRadians),fy=std::sin(origin.headingRadians),nx=-fy,ny=fx;
-            const auto centre=path?poseAtProgress(*path,samples[i].progress):origin;
             bool found=false;
             // Search nearest free lateral space or queue behind. Placed leaders never move again.
-            for(int step=1;step<=1200&&!found;++step){const double distance=step*.125;
-                for(auto direction:std::array<Vec2,3>{{{-fx,-fy},{nx,ny},{-nx,-ny}}}){
-                    auto candidate=origin;candidate.position.x+=direction.x*distance*unit;candidate.position.y+=direction.y*distance*unit;
-                    if(path&&!samples[i].inPit&&!samples[i].cooldown){const double normalX=-std::sin(centre.headingRadians),normalY=std::cos(centre.headingRadians);
-                        const double lane=((candidate.position.x-centre.position.x)*normalX+(candidate.position.y-centre.position.y)*normalY)/unit;
-                        if(std::abs(lane)>4.7)continue;}
-                    if(clear(candidate)){samples[i].pose=candidate;found=true;break;}
+            if(path&&!samples[i].inPit&&!samples[i].cooldown){
+                // On track: queue along the line and move sideways only within the edge lines.
+                const auto place=linePlace(*path,origin,samples[i].progress);
+                for(int step=1;step<=1200&&!found;++step){const double distance=step*.125,back=place.progress-distance/circuitMetres;
+                    for(const auto& candidate:std::array<LinePlace,3>{{{back,clampLane(back,place.lane)},{place.progress,place.lane+distance},{place.progress,place.lane-distance}}}){
+                        if(candidate.lane!=clampLane(candidate.progress,candidate.lane))continue;
+                        const auto pose=atLinePlace(*path,candidate,origin,place.progress);
+                        if(clear(pose)){samples[i].pose=pose;found=true;break;}
+                    }
+                }
+            } else {
+                const double fx=std::cos(origin.headingRadians),fy=std::sin(origin.headingRadians),nx=-fy,ny=fx;
+                for(int step=1;step<=1200&&!found;++step){const double distance=step*.125;
+                    for(auto direction:std::array<Vec2,3>{{{-fx,-fy},{nx,ny},{-nx,-ny}}}){
+                        auto candidate=origin;candidate.position.x+=direction.x*distance*unit;candidate.position.y+=direction.y*distance*unit;
+                        if(clear(candidate)){samples[i].pose=candidate;found=true;break;}
+                    }
                 }
             }
             if(!found)throw std::runtime_error("No collision-free space for replay car");
@@ -69,17 +102,21 @@ class TrafficReplay {
             // Start changing lane before a predicted contact, while keeping measured along-track timing.
             for(int i=19;i>=0;--i)if(samples[i].visible&&!samples[i].inPit&&!samples[i].cooldown){
                 const double h=nominal[i].pose.headingRadians,nx=-std::sin(h),ny=std::cos(h);
-                const double original=archivedEntries[i].grid%2?2.25:-2.25,current=original+offsets_[i].x*nx+offsets_[i].y*ny;
-                const auto collides=[&](double lane){auto p=future[i].pose;const double delta=physical::sceneUnits(lane-original);
+                const double preferred=fieldLaneFor(archivedEntries[i]);
+                const double original=clampLane(nominal[i].progress,preferred),current=original+offsets_[i].x*nx+offsets_[i].y*ny;
+                const double ahead=clampLane(future[i].progress,preferred);
+                const auto collides=[&](double lane){auto p=future[i].pose;const double delta=physical::sceneUnits(clampLane(future[i].progress,lane)-ahead);
                     p.position.x-=std::sin(p.headingRadians)*delta;p.position.y+=std::cos(p.headingRadians)*delta;
                     for(int j=0;j<20;++j)if(j!=i&&future[j].visible){auto q=future[j].pose;q.position.x+=offsets_[j].x/scale;q.position.y+=offsets_[j].y/scale;if(carsOverlap(p,q,.30))return true;}
                     return false;
                 };
                 if(collides(current))for(double lane:{-4.2,-1.4,1.4,4.2})if(!collides(lane)){
-                    const double move=std::clamp(lane-current,-.175,.175);
+                    const double move=std::clamp(clampLane(nominal[i].progress,lane)-current,-.175,.175);
                     samples[i].pose.position.x+=nx*move/scale;samples[i].pose.position.y+=ny*move/scale;break;
                 }
             }
+            // Carried-over offsets must not take a car over the edge lines where the road narrows.
+            for(auto& sample:samples)if(sample.visible&&!sample.inPit&&!sample.cooldown&&!sample.parked)keepInside(sample,path_);
             separateCars(samples,&path_);
             std::array<Point,20> cached{};
             for(int i=0;i<20;++i){const auto& s=samples[i];
@@ -117,6 +154,7 @@ public:
             s.pose.position={p.x+(q.x-p.x)*t,p.y+(q.y-p.y)*t};s.pose.headingRadians=p.heading+std::atan2(std::sin(q.heading-p.heading),std::cos(q.heading-p.heading))*t;
             s.travelledMetres=p.metres+(q.metres-p.metres)*t;s.velocity=std::hypot(q.x-p.x,q.y-p.y)/step;result.push_back(s);}
         // Projection after interpolation protects arbitrary seeks and playback frame rates too.
+        for(auto& sample:result)if(sample.visible&&!sample.inPit&&!sample.cooldown&&!sample.parked)keepInside(sample,path_);
         separateCars(result,&path_);return result;
     }
 };

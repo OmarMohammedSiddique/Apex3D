@@ -42,16 +42,35 @@ int main(){using namespace apex3d;using namespace cp3;
         for(double t=0;t<raceTotalSeconds;t+=0.5){const auto flag=raceFlagAt(t);if(flag.severity)CHECK(raceBannerAt(t).title==flag.title);}
     }
     const auto path=makePath();const RaceMotion geometry(path);TrafficReplay traffic(path,geometry);
-    double maxAdjustment=0;int frames=0;
+    double maxAdjustment=0,minClearance=1e9;int frames=0;
+    // Gap between a car's wheels and the inner edge of the nearer white line, in metres (#51).
+    const auto clearance=[&](const Pose& pose,double progress){
+        const auto place=linePlace(path,pose,progress);const auto e=trackEdges(place.progress);
+        const double inner=physical::edgeLineWidth+physical::carWidth/2;
+        return std::min(e.left-inner-place.lane,e.right-inner+place.lane);
+    };
     for(double t=0;t<=raceTotalSeconds+postRaceDuration;t+=.073){auto samples=traffic.sample(t);++frames;
         for(int i=0;i<20;++i)if(samples[i].visible){
             for(int j=0;j<i;++j)if(samples[j].visible){if(carsOverlap(samples[i].pose,samples[j].pose,0))std::cerr<<"Contact at "<<t<<" cars "<<archivedEntries[i].number<<","<<archivedEntries[j].number<<"\n";
                 CHECK(!carsOverlap(samples[i].pose,samples[j].pose,0));}
+            if(t<raceTotalSeconds&&!samples[i].inPit&&!samples[i].cooldown&&!samples[i].parked)
+                minClearance=std::min(minClearance,clearance(samples[i].pose,samples[i].progress));
             if(t<raceTotalSeconds&&int(t*100)%1000<8){const FieldMotion nominal(path,geometry,archivedEntries[i]);const auto raw=nominal.sample(t);
                 maxAdjustment=std::max(maxAdjustment,std::hypot(samples[i].pose.position.x-raw.pose.position.x,samples[i].pose.position.y-raw.pose.position.y)*physical::metresPerSceneUnit());}
         }
     }
     CHECK(maxAdjustment<40);
+    CHECK(minClearance>=0); // no wheel on or over an edge line while racing
+    {
+        // The two-car replay and every car's nominal lane keep the same clearance.
+        const OpponentMotion norris(path,geometry,norrisSpec),piastri(path,geometry,piastriSpec);
+        for(double t=0;t<raceTotalSeconds;t+=.25){
+            {const auto m=geometry.sample(t);if(!m.inPit)CHECK(clearance(m.pose,m.progress)>=0);}
+            for(const auto* car:{&norris,&piastri}){const auto s=car->sample(t);if(!s.inPit&&!s.finished)CHECK(clearance(s.pose,s.progress)>=physical::edgeLineGap-1e-6);}
+        }
+        for(double p=0;p<1;p+=.0002)for(double lane:{physical::fieldLane,-physical::fieldLane,0.0}){
+            const auto l=laneLimits(p);const double c=clampLane(p,lane);CHECK(c<=l.left+1e-9&&c>=-l.right-1e-9);}
+    }
     const auto parked=traffic.sample(raceTotalSeconds+postRaceDuration);
     for(int i=0;i<18;++i){const auto target=parcFermePose(path,archivedEntries[i].rank);
         CHECK(std::hypot(parked[i].pose.position.x-target.position.x,parked[i].pose.position.y-target.position.y)*physical::metresPerSceneUnit()<.05);}
@@ -66,5 +85,5 @@ int main(){using namespace apex3d;using namespace cp3;
         for(const auto& v:hud)CHECK(v.x>=-1&&v.x<=1&&v.y>=-1&&v.y<=1);}
     // Five low flocks: well clear of cars, grandstands and trees (<= 23 m), low enough to see.
     const auto birds=three::birds(path,120);CHECK(!birds.empty());for(const auto& v:birds)CHECK(v.y>12&&v.y<35);
-    std::cout<<frames<<" whole-race and parking snapshots: no body intersections; max visual spacing adjustment "<<maxAdjustment<<" m. Flags, lamps and birds passed.\n";
+    std::cout<<frames<<" whole-race and parking snapshots: no body intersections; max visual spacing adjustment "<<maxAdjustment<<" m; least wheel clearance to an edge line "<<minClearance<<" m. Flags, lamps and birds passed.\n";
 }
