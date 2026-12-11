@@ -103,15 +103,15 @@ inline void roadStrip(Mesh& mesh,const cp3::Pose& a,const cp3::Pose& b,
 // The same strip as asphalt: every vertex records its offset from the lane the
 // cars drive in (`lane`, + right of travel), so the shader can lay rubber there.
 inline void asphaltStrip(Mesh& mesh,const cp3::Pose& a,const cp3::Pose& b,
-                         double leftA,double rightA,double leftB,double rightB,double height,Color color,double lane=0) {
+                         double leftA,double rightA,double leftB,double rightB,double height,Color color,double laneA=0,double laneB=0) {
     const auto corner=[&](const cp3::Pose& p,double offset){return world(p.position,height)+rotateY({0,0,offset},p.headingRadians);};
     const V3 p[]{corner(a,leftA),corner(a,rightA),corner(b,rightB),corner(b,leftB)};
-    const double offsets[]{leftA,rightA,rightB,leftB};
+    const double offsets[]{leftA,rightA,rightB,leftB},lanes[]{laneA,laneA,laneB,laneB};
     for(const auto& t:{std::array{0,1,2},std::array{0,2,3}}) {
         const auto normal=cross(p[t[1]]-p[t[0]],p[t[2]]-p[t[0]]);
         if(length(normal)<1e-12)continue;
         for(int i:t){vertex(mesh,p[i],unit(normal),color);
-            mesh.back().surface=float(Surface::Asphalt);mesh.back().across=float(offsets[i]-lane);}
+            mesh.back().surface=float(Surface::Asphalt);mesh.back().across=float(offsets[i]-lanes[i]);}
     }
 }
 inline void markSurface(Mesh& mesh,std::size_t begin,Surface surface) {
@@ -348,11 +348,13 @@ inline Mesh makeWorld(const std::vector<cp3::PathSample>& path,const cp3::RaceMo
         const auto a=cp3::poseAtProgress(path,pa0),b=cp3::poseAtProgress(path,pb0);
         // Measured edges (track_edges.hpp): the road is not symmetric about the line.
         const auto ea=cp3::trackEdges(pa0),eb=cp3::trackEdges(pb0);
-        asphaltStrip(mesh,a,b,-ea.left,ea.right,-eb.left,eb.right,physical::roadHeight,asphalt,-physical::fieldLane);
+        // The rubbered band follows the left lane, pulled in where the road narrows.
+        asphaltStrip(mesh,a,b,-ea.left,ea.right,-eb.left,eb.right,physical::roadHeight,asphalt,
+                     -cp3::clampLane(pa0,physical::fieldLane),-cp3::clampLane(pb0,physical::fieldLane));
         // roadStrip offsets are + to the right of travel; cp3::offset is + to the left.
         for(double side:{-1.0,1.0}) {
             const double ha=side<0?ea.left:ea.right,hb=side<0?eb.left:eb.right;
-            roadStrip(mesh,a,b,side*(ha-0.15),side*ha,side*(hb-0.15),side*hb,physical::roadHeight+0.01,white);
+            roadStrip(mesh,a,b,side*(ha-physical::edgeLineWidth),side*ha,side*(hb-physical::edgeLineWidth),side*hb,physical::roadHeight+0.01,white);
             if(!(side<0?kerbs[i].left:kerbs[i].right))continue;
             const auto color=(static_cast<int>(path[i].distance*scale/2)%2)==0?Color{0.78F,0.12F,0.17F}:white;
             roadStrip(mesh,a,b,side*ha,side*(ha+physical::kerbWidth),side*hb,side*(hb+physical::kerbWidth),physical::kerbHeight,color);

@@ -1,8 +1,11 @@
 #pragma once
 #include "cp3_race.hpp"
+#include "track_edges.hpp"
 #include "generated/monza_entries_2025.hpp"
 namespace apex3d::cp3 {
 inline constexpr double cooldownDuration=180,parkingDuration=38;
+// Preferred replay lane (+ to the left of travel): odd grid slots left, even slots right.
+inline double fieldLaneFor(const ArchivedEntry& entry){return entry.grid%2?physical::fieldLane:-physical::fieldLane;}
 inline double parkingRelease(const ArchivedEntry& entry){
     std::array<const ArchivedEntry*,18> finishers{};int n=0;
     for(const auto& e:archivedEntries)if(!e.dns&&!e.dnf)finishers[n++]=&e;
@@ -39,7 +42,7 @@ inline RaceSample postRaceSample(const std::vector<PathSample>& path,const RaceM
         // The in-lap starts at the finish line, which is level with the lane: only the end of it uses the lane.
         const bool lane_=p-entry.totalLaps>0.5&&onPitLane(p);
         auto pose=lane_?geometry.pitPose(p,false):poseAtProgress(path,p);
-        const double lane=lane_?0.0:physical::sceneUnits(entry.grid%2?2.25:-2.25)*std::pow(1-q,4)*pitLaneFade(p);
+        const double lane=lane_?0.0:physical::sceneUnits(clampLane(p,fieldLaneFor(entry)))*std::pow(1-q,4)*pitLaneFade(p);
         pose.position.x-=std::sin(pose.headingRadians)*lane;pose.position.y+=std::cos(pose.headingRadians)*lane;
         return {pose,p,entryFraction/inLapDuration*path.back().distance,false,false,
             (p-gridStart)*circuitMetres,true,false,false,true,false};

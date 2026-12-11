@@ -1,5 +1,6 @@
 #pragma once
 #include "cp3_race.hpp"
+#include "track_edges.hpp"
 #include "generated/monza_field_2025.hpp"
 
 namespace apex3d::cp3 {
@@ -38,7 +39,7 @@ public:
     }
     OpponentSample sample(double seconds) const {
         const double t=std::clamp(seconds,0.0,spec_.finish);
-        if(t>=spec_.finish){auto pose=poseAtProgress(path_,0);offset(pose,1);
+        if(t>=spec_.finish){auto pose=poseAtProgress(path_,0);offset(pose,0,1);
             return {pose,53,(53-gridOffset)*circuitMetres+spec_.gridBehindMetres,false,false,true};}
         const auto next=std::upper_bound(keys_.begin(),keys_.end(),t,[](double v,const Key& k){return v<k.time;});
         const auto& a=*(next-1);const auto& b=*next;
@@ -47,7 +48,7 @@ public:
         const bool pit=visit&&onPitLane(p);
         auto pose=pit?geometry_.pitPose(p-(spec_.entryLap-37),true,37.0+34/circuitMetres):poseAtProgress(path_,p);
         // Small driver-specific offsets depict parallel cars without asserting measured racing lines.
-        if(!pit)offset(pose,visit?pitLaneFade(p):1.0);
+        if(!pit)offset(pose,p,visit?pitLaneFade(p):1.0);
         return {pose,p,(p-gridOffset+spec_.gridBehindMetres/circuitMetres)*circuitMetres,pit,t>=boxStart_&&t<boxEnd_,false,
             (b.progress-a.progress)*profile_.rate(t,a.time,b.time)*path_.back().distance};
     }
@@ -56,8 +57,8 @@ private:
     struct Key{double time,progress;};
     std::vector<PathSample> path_;const RaceMotion& geometry_;OpponentSpec spec_;
     std::vector<Key> keys_;double boxStart_{},boxEnd_{};RecordedDistance profile_;
-    void offset(Pose& pose,double fade)const {
-        const double lane=physical::sceneUnits(spec_.number==4?-physical::fieldLane:physical::fieldLane)*fade;
+    void offset(Pose& pose,double progress,double fade)const {
+        const double lane=physical::sceneUnits(clampLane(progress,spec_.number==4?-physical::fieldLane:physical::fieldLane))*fade;
         pose.position.x-=std::sin(pose.headingRadians)*lane;pose.position.y+=std::cos(pose.headingRadians)*lane;
     }
 };
