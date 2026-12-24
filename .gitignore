@@ -16,3 +16,12 @@ tmp/
 
 # Python asset-generator caches
 __pycache__/
+
+# Secrets, local tool settings and browser profiles made while recording videos
+.env
+.env.*
+!.env.example
+.mcp.json
+.codex/
+chrome-profile-*/
+brag-output/
